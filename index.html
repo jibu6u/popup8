@@ -1,485 +1,61 @@
-<!DOCTYPE html>
-<html lang="ko">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Binocular Trainer — VR 정밀 매핑 & Disparity Pop (syntax-fixed)</title>
-<style>
-  :root{--bg:#0a0f14;--fg:#e7f0ff;--muted:#9fb3c7;--card:#121821}
-  html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,Segoe UI,Roboto,Noto Sans KR,Helvetica,Arial,sans-serif}
-  #ui{position:fixed;left:10px;top:10px;background:#121821cc;padding:10px;border-radius:12px;border:1px solid #223449;max-width:1080px;z-index:20;max-height:calc(100vh - 20px);overflow:auto}
-  #ui label{display:flex;gap:8px;align-items:center;font-size:13px;margin:6px 0}
-  #ui input[type=range]{width:100%}
-  #ui input[type=number]{width:90px}
-  #ui button,#ui select{background:#182536;color:var(--fg);border:1px solid #2b435f;border-radius:8px;padding:6px 8px;cursor:pointer}
-  #ui button:hover{background:#1f3046}
-  #hud{position:fixed;left:10px;bottom:10px;background:#0009;padding:6px 8px;border-radius:10px;font-size:12px;z-index:19}
-  #sbsLabels{position:fixed;top:8px;left:0;right:0;display:flex;justify-content:space-between;pointer-events:none;z-index:18}
-  .pill{background:#0009;border:1px solid #335;padding:4px 8px;border-radius:999px;font-size:12px}
-  .pill.L{margin-left:12%;color:#ffb3b3;border-color:#553}
-  .pill.R{margin-right:12%;color:#b3e6ff;border-color:#355}
-  canvas#webgl{display:block;width:100vw;height:100vh}
-  #popControls{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
-  #popStatus{flex:0 0 72px;width:72px;height:30px;display:flex;align-items:center;justify-content:center;font-weight:700;border-radius:8px;background:#072029;color:#7bd1ff;border:1px solid #0b3e4a;font-size:12px;box-sizing:border-box}
-  .muted{color:var(--muted);font-size:12px}
-  .small{font-size:12px}
-  .upload-list{font-size:12px;color:var(--muted);margin-top:4px}
-  .col{display:flex;flex-direction:column;gap:6px}
-  #debugBox{position:fixed;right:10px;top:10px;background:#08121acc;color:#9fb3c7;padding:8px;border-radius:8px;font-size:12px;z-index:21;max-width:460px;max-height:70vh;overflow:auto;white-space:pre-wrap}
-  #diagCanvas{position:fixed;right:10px;bottom:10px;width:160px;height:120px;border:2px solid #223449;border-radius:8px;z-index:22;background:#000}
-</style>
-</head>
-<body>
-<div id="ui">
-  <div style="font-size:15px;margin-bottom:6px"><b>Binocular Trainer</b> — 프리미티브 + 2D 이미지 평면(L/R 업로드)</div>
-
-  <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px">
-    <button id="btnStart">▶ Start Preview (SxS)</button>
-    <button id="btnStop">⏸ Pause</button>
-    <label>미리보기
-      <select id="previewMode">
-        <option value="sbs" selected>Side‑by‑Side (PC)</option>
-        <option value="mono">단일 뷰 (디버그)</option>
-      </select>
-    </label>
-    <button id="runTests">🧪 Run Self‑Tests</button>
-  </div>
-
-  <fieldset style="margin-top:8px">
-    <legend>보기 거리 (VR/PC 공통)</legend>
-    <label>거리 (m)
-      <input id="distanceMeters" type="range" min="1" max="10" step="0.1" value="4">
-    </label>
-    <div class="muted small">VR에서는 카메라 대신 <i>장면</i>을 이동시켜 거리를 조절합니다. (컨트롤러 스틱 지원)</div>
-  </fieldset>
-
-  <fieldset style="margin-top:8px">
-    <legend>소스 선택</legend>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <label>소스
-        <select id="source" style="min-width:260px">
-          <option value="primitive" selected>Primitive (프리미티브)</option>
-          <option value="image_pair">Uploaded Image (L/R 이미지)</option>
-        </select>
-      </label>
-
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <div class="col">
-          <label>왼쪽 이미지 업로드 (2D)
-            <input id="uploadImageL" type="file" accept=".jpg,.jpeg,.png">
-          </label>
-          <div id="uploadedL" class="upload-list muted">왼쪽 이미지 없음</div>
-        </div>
-
-        <div class="col">
-          <label>오른쪽 이미지 업로드 (2D)
-            <input id="uploadImageR" type="file" accept=".jpg,.jpeg,.png">
-          </label>
-          <div id="uploadedR" class="upload-list muted">오른쪽 이미지 없음</div>
-        </div>
-
-        <div style="display:flex;flex-direction:column;gap:6px;margin-left:6px">
-          <label style="align-items:center"><input id="usePerEyeTexturesOption" type="checkbox"> Use per-eye primitive textures</label>
-          <div class="muted small">이미지 페어 선택 시 좌/우 이미지를 업로드하세요.</div>
-        </div>
-      </div>
-    </div>
-  </fieldset>
-
-  <fieldset style="margin-top:8px">
-    <legend>프리미티브</legend>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
-      <label>모양
-        <select id="primitive">
-          <option value="sphere" selected>Sphere</option>
-          <option value="box">Box</option>
-          <option value="cylinder">Cylinder</option>
-          <option value="plane">Plane</option>
-        </select>
-      </label>
-      <label>크기(scale) <input id="primSize" type="range" min="0.2" max="2" step="0.01" value="0.9"></label>
-      <label>자동회전 <input id="autoRotate" type="checkbox" checked></label>
-    </div>
-  </fieldset>
-
-  <fieldset style="margin-top:8px">
-    <legend>텍스쳐 & 필터 (프리미티브 전용 / 좌/우)</legend>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-      <label>좌 텍스쳐
-        <input id="texL" type="file" accept=".jpg,.jpeg,.png">
-      </label>
-      <label>우 텍스쳐
-        <input id="texR" type="file" accept=".jpg,.jpeg,.png">
-      </label>
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:6px">
-      <div style="border:1px solid #2b435f;border-radius:10px;padding:8px">
-        <div style="font-weight:600;color:#ffb3b3;margin-bottom:4px">Left</div>
-        <label>Luminance <input id="lumL" type="range" min="0.2" max="2" step="0.01" value="1.0"></label>
-        <label>Contrast  <input id="conL" type="range" min="0" max="2" step="0.01" value="1.0"></label>
-      </div>
-      <div style="border:1px solid #2b435f;border-radius:10px;padding:8px">
-        <div style="font-weight:600;color:#b3e6ff;margin-bottom:4px">Right</div>
-        <label>Luminance <input id="lumR" type="range" min="0.2" max="2" step="0.01" value="1.0"></label>
-        <label>Contrast  <input id="conR" type="range" min="0" max="2" step="0.01" value="1.0"></label>
-      </div>
-    </div>
-  </fieldset>
-
-  <fieldset style="margin-top:8px">
-    <legend>팝아웃 (Up / Hold / Down 루프)</legend>
-    <div id="popControls">
-      <label>팝 대상<select id="popEye"><option value="L">Left</option><option value="R">Right</option></select></label>
-      <label>팝 거리 (m) <input id="popAmount" type="range" min="0" max="0.6" step="0.005" value="0.08"></label>
-      <label>올라가는 시간 (s) <input id="popTime" type="number" min="0.01" step="0.01" value="0.45" style="width:80px"></label>
-      <label>유지 시간 (s) <input id="holdTime" type="number" min="0" step="0.01" value="0.6" style="width:80px"></label>
-      <div id="popStatus">idle</div>
-    </div>
-  </fieldset>
-
-  <fieldset style="margin-top:8px">
-    <legend>약시 훈련 모드</legend>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
-      <label>약시안
-        <select id="ambEye">
-          <option value="L">Left</option>
-          <option value="R">Right</option>
-        </select>
-      </label>
-      <label>모드
-        <select id="therapyMode">
-          <option value="off">Off</option>
-          <option value="swap">Swap Blink (우세안에 잠깐 표시)</option>
-          <option value="disparity" selected>Disparity Pop (앞으로 튀어나오기)</option>
-        </select>
-      </label>
-      <label>주기 (s)
-        <input id="thermPeriod" type="number" min="0.2" step="0.1" value="2.0">
-      </label>
-    </div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:6px">
-      <label>듀티(ON 비율 0~1)
-        <input id="thermDuty" type="number" min="0.05" max="0.95" step="0.05" value="0.3">
-      </label>
-      <label>Disparity 유지 (s)
-        <input id="disparityHold" type="number" min="0" step="0.05" value="0.8">
-      </label>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <label>Audio Style
-          <select id="audioStyle">
-            <option value="beep-high" selected>Beep (High)</option>
-            <option value="beep-low">Beep (Low)</option>
-            <option value="double">Double Beep</option>
-            <option value="chirp">Chirp (600→1200Hz)</option>
-          </select>
-        </label>
-        <label>Volume
-          <input id="audioVol" type="range" min="0" max="1" step="0.01" value="0.30" style="width:140px">
-        </label>
-        <button id="audioToggle" type="button">🔔 Audio Cue: Off</button>
-        <button id="audioTest" type="button">Test</button>
-      </div>
-    </div>
-    <div class="muted small" style="margin-top:6px">* Disparity Pop은 약시안 대상이 전방으로 팝아웃됩니다. 오디오 큐는 Up 시작 시 1회 재생됩니다.</div>
-  </fieldset>
-
-  <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px">
-    <button id="enterVR">Enter VR</button>
-    <button id="exitVR">Exit VR</button>
-    <button id="runDiag">Run Diagnostics</button>
-    <button id="toggleSwapLR">Swap L/R View</button>
-    <button id="forceLeft" title="왼쪽 카메라에만 렌더링 테스트">Force L‑only test</button>
-  </div>
-</div>
-
-<div id="sbsLabels"><span class="pill L">LEFT</span><span class="pill R">RIGHT</span></div>
-<canvas id="webgl"></canvas>
-<div id="hud">—</div>
-<div id="debugBox" aria-hidden="false">ready</div>
-<canvas id="diagCanvas" width="160" height="120" style="display:none"></canvas>
-
 <script>
-// ===== Robust THREE Loader (prevents "THREE is not defined") =====
+// ===== THREE Loader (멀티 CDN → 로컬 폴백 + 재시도) =====
 (function(){
-  var CDN_URL = 'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js';
+  var CDN_LIST = [
+    'https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js',
+    'https://unpkg.com/three@0.149.0/build/three.min.js',
+    'https://esm.sh/three@0.149.0/build/three.min.js',
+    'https://cdn.skypack.dev/three@0.149.0/build/three.min.js'
+  ];
   var LOCAL_URL = './three.min.js';
-  function dbg(msg){ try{ var b=document.getElementById('debugBox'); if(b) b.textContent=String(msg); }catch(e){} console.log(msg); }
-  function loadScript(src){
+
+  function dbg(msg){ try{var b=document.getElementById('debugBox'); if(b) b.textContent=String(msg);}catch(e){} console.log(msg); }
+  function loadScriptWithTimeout(src, timeoutMs){
     return new Promise(function(resolve,reject){
-      var s = document.createElement('script');
-      s.src = src; s.async = true; s.crossOrigin = 'anonymous';
-      s.onload = function(){ resolve(src); };
-      s.onerror = function(){ reject(new Error('Failed to load '+src)); };
+      var done=false;
+      var timer=setTimeout(function(){ if(done) return; done=true; reject(new Error('Timeout '+src)); }, timeoutMs||8000);
+      var s=document.createElement('script');
+      s.src=src; s.async=true; s.crossOrigin='anonymous'; s.referrerPolicy='no-referrer';
+      s.onload=function(){ if(done) return; done=true; clearTimeout(timer); resolve(src); };
+      s.onerror=function(){ if(done) return; done=true; clearTimeout(timer); reject(new Error('Failed '+src)); };
       document.head.appendChild(s);
     });
   }
   function ensureThree(){
-    return new Promise(function(resolve,reject){
+    return new Promise(async function(resolve,reject){
       if(window.THREE){ resolve('preloaded'); return; }
-      loadScript(LOCAL_URL).then(function(){ if(window.THREE){ resolve('local'); return; } return loadScript(CDN_URL); })
-      .then(function(){ if(window.THREE){ resolve('cdn'); return; } reject(new Error('THREE failed to load')); })
-      .catch(function(e){ reject(e); });
+      // 1) 여러 CDN을 차례로 시도
+      for(var i=0;i<CDN_LIST.length;i++){
+        try{
+          var from = await loadScriptWithTimeout(CDN_LIST[i], 7000);
+          if(window.THREE) return resolve('cdn:'+from);
+        }catch(e){ /* 다음 CDN 시도 */ }
+      }
+      // 2) 로컬 폴백 (index.html과 같은 폴더)
+      try{
+        var fromLocal = await loadScriptWithTimeout(LOCAL_URL, 7000);
+        if(window.THREE) return resolve('local:'+fromLocal);
+      }catch(e){}
+      // 3) 실패 메시지
+      var hints=[];
+      if(!navigator.onLine) hints.push('오프라인 상태입니다.');
+      hints.push('HTTPS로 접속 중인지 확인하세요.');
+      hints.push('사내망에서 CDN이 차단될 수 있습니다. jsdelivr/unpkg 허용 또는 three.min.js를 같은 폴더에 두세요.');
+      reject(new Error('THREE load failed. '+hints.join(' ')));
     });
   }
-  (function boot(){
-    ensureThree().then(function(source){ dbg('[three] loaded from '+source); startApp(); })
-                 .catch(function(e){ dbg('Bootstrap error: '+e.message+'\nthree.min.js를 루트에 두거나 네트워크를 확인하세요.'); });
-  })();
-})();
-
-// ================= Main App (runs after THREE is loaded) =================
-function startApp(){
-(function(){
-  'use strict';
-  var $ = function(id){ return document.getElementById(id); };
-  var debugBox = $('debugBox');
-  function dbg(s){ try{ debugBox.textContent = String(s); }catch(e){} console.log(s); }
-
-  // 네트워크 상태 표시
-  (function(){
-    function netDbg(){ var on = navigator.onLine; var m = on ? 'online' : 'offline — CDN/요청 실패 가능'; dbg('[net] '+m); }
-    window.addEventListener('online', netDbg); window.addEventListener('offline', netDbg); netDbg();
-  })();
-
-  // Renderer + scene
-  var canvas = $('webgl');
-  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias:true, alpha:false });
-  renderer.xr.enabled = true;
-  renderer.outputEncoding = THREE.sRGBEncoding;
-  renderer.domElement.style.touchAction = 'none';
-  if(renderer.xr.setReferenceSpaceType) renderer.xr.setReferenceSpaceType('local-floor');
-
-  function fit(){ var dpr=Math.min(2,window.devicePixelRatio||1); renderer.setPixelRatio(dpr); renderer.setSize(window.innerWidth, window.innerHeight, false); }
-  window.addEventListener('resize', fit); fit();
-
-  var scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x101218);
-  var camera = new THREE.PerspectiveCamera(60, window.innerWidth/window.innerHeight, 0.01, 100);
-  camera.position.set(0,0,2.2);
-
-  var amb = new THREE.AmbientLight(0xffffff, 0.9); scene.add(amb);
-  var dir = new THREE.DirectionalLight(0xffffff, 0.8); dir.position.set(3,5,4); scene.add(dir);
-  var lightDir = new THREE.Vector3().copy(dir.position).normalize();
-
-  // Stage (move this instead of camera for distance)
-  var stage = new THREE.Group(); scene.add(stage);
-  var fusionGroup = new THREE.Group(); stage.add(fusionGroup);
-
-  var LAYER_L = 1, LAYER_R = 2;
-  var meshL = null, meshR = null;
-  var uploadedL = null, uploadedR = null;
-  var texLoader = new THREE.TextureLoader(); texLoader.setCrossOrigin('anonymous');
-
-  function commonUniforms(){ return {
-    uMap:{value:null}, uHasMap:{value:0},
-    uLum:{value:1.0}, uCon:{value:1.0}, uTint:{value:new THREE.Vector3(0,0,0)},
-    uLightDir:{value:lightDir.clone()}, uBaseColor:{value:new THREE.Color(0xffffff)}, uGamma:{value:2.2}
-  }; }
-  var vert = 'varying vec2 vUv; varying vec3 vN; void main(){ vUv=uv; vN=normalize(normalMatrix*normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }';
-  var frag = 'uniform sampler2D uMap; uniform int uHasMap; uniform float uLum, uCon, uGamma; uniform vec3 uTint; uniform vec3 uLightDir; uniform vec3 uBaseColor;\n'+
-             'varying vec2 vUv; varying vec3 vN;\n'+
-             'float satf(float x){ return clamp(x,0.0,1.0); }\n'+
-             'vec3 rgb2hsv(vec3 c){ float cmax=max(c.r,max(c.g,c.b)); float cmin=min(c.r,min(c.g,c.b)); float d=cmax-cmin; float h=0.0;'+
-             ' if(d>1e-5){ if(cmax==c.r) h=mod((c.g-c.b)/d,6.0); else if(cmax==c.g) h=(c.b-c.r)/d+2.0; else h=(c.r-c.g)/d+4.0; }'+
-             ' float s=cmax==0.0?0.0:d/cmax; return vec3(60.0*h,s,cmax); }\n'+
-             'vec3 hsv2rgb(vec3 h){ float H=h.x/60.0; float S=h.y; float V=h.z; float C=V*S; float X=C*(1.0-abs(mod(H,2.0)-1.0)); vec3 rgb=(H<1.0?vec3(C,X,0.0):H<2.0?vec3(X,C,0.0):H<3.0?vec3(0.0,C,X):H<4.0?vec3(0.0,X,C):H<5.0?vec3(X,0.0,C):vec3(C,0.0,X)); float m=V-C; return rgb+vec3(m); }\n'+
-             'void main(){ vec3 base = (uHasMap==1 ? texture2D(uMap,vUv).rgb : uBaseColor); base = (base-0.5)*uCon + 0.5; base *= uLum;'+
-             ' float lam = max(0.0, dot(normalize(vN), normalize(uLightDir))); vec3 col = base * (0.35 + 0.65 * lam); col = pow(col, vec3(1.0/uGamma)); gl_FragColor = vec4(satf(col.r), satf(col.g), satf(col.b), 1.0); }';
-  function makePrimitiveMaterial(){ return new THREE.ShaderMaterial({uniforms:commonUniforms(), vertexShader:vert, fragmentShader:frag, lights:false, fog:false, transparent:false, side:THREE.DoubleSide}); }
-
-  function buildPrimitiveGeo(kind,size){
-    var s = Math.max(0.05,size);
-    if(kind==='sphere') return new THREE.SphereGeometry(s*0.5,64,40);
-    if(kind==='box') return new THREE.BoxGeometry(s,s,s);
-    if(kind==='cylinder') return new THREE.CylinderGeometry(s*0.5,s*0.5,s,64,1,false);
-    if(kind==='plane') return new THREE.PlaneGeometry(s,s,1,1);
-    return new THREE.SphereGeometry(s*0.5,64,40);
-  }
-  function disposeMesh(m){ if(!m) return; if(m.geometry) m.geometry.dispose(); if(m.material){ if(Array.isArray(m.material)) m.material.forEach(function(x){x.dispose();}); else m.material.dispose(); } }
-  function clearFusion(){ if(meshL){ fusionGroup.remove(meshL); disposeMesh(meshL); meshL=null; } if(meshR){ fusionGroup.remove(meshR); disposeMesh(meshR); meshR=null; } }
-
-  function buildFusionFromPrimitive(kind,size){
-    clearFusion();
-    var geo = buildPrimitiveGeo(kind,size);
-    var matL = makePrimitiveMaterial(), matR = makePrimitiveMaterial();
-    meshL = new THREE.Mesh(geo, matL); meshL.layers.set(LAYER_L); meshL.position.x = -0.03; meshL.userData.basePos = meshL.position.clone();
-    meshR = new THREE.Mesh(geo.clone ? geo.clone() : geo, matR); meshR.layers.set(LAYER_R); meshR.position.x = 0.03;  meshR.userData.basePos = meshR.position.clone();
-    fusionGroup.add(meshL); fusionGroup.add(meshR);
-  }
-  function buildFusionFromImagePair(){
-    clearFusion();
-    var primSize = +$('primSize').value || 0.9;
-    if(!uploadedL && !uploadedR){ dbg('왼쪽 또는 오른쪽 이미지를 업로드하세요.'); return; }
-    function makePlane(meta){ var aspect=(meta&&meta.width&&meta.height)?(meta.width/meta.height):1.0; var h=primSize, w=primSize*aspect; var geo=new THREE.PlaneGeometry(w,h); var mat=new THREE.MeshBasicMaterial({ map: meta? texLoader.load(meta.url): null, side: THREE.DoubleSide }); return {geo:geo, mat:mat}; }
-    var left = makePlane(uploadedL), right = makePlane(uploadedR);
-    meshL = new THREE.Mesh(left.geo, left.mat); meshL.layers.set(LAYER_L); meshL.userData.isImagePlane=true; meshL.position.x=-0.03; meshL.userData.basePos = meshL.position.clone();
-    meshR = new THREE.Mesh(right.geo, right.mat); meshR.layers.set(LAYER_R); meshR.userData.isImagePlane=true; meshR.position.x=0.03;  meshR.userData.basePos = meshR.position.clone();
-    fusionGroup.add(meshL); fusionGroup.add(meshR);
-  }
-
-  // uploads
-  $('uploadImageL').addEventListener('change', function(e){ var f=e.target.files&&e.target.files[0]; if(!f) return; if(!/\.(jpe?g|png)$/i.test(f.name)){ dbg('JPG/JPEG/PNG만 지원'); return; } var url=URL.createObjectURL(f); var img=new Image(); img.onload=function(){ uploadedL={url:url,width:img.naturalWidth,height:img.naturalHeight,name:f.name}; $('uploadedL').textContent=f.name; if($('source').value==='image_pair') buildFusionFromImagePair(); }; img.onerror=function(){ dbg('왼쪽 이미지 로드 실패'); URL.revokeObjectURL(url); }; img.src=url; });
-  $('uploadImageR').addEventListener('change', function(e){ var f=e.target.files&&e.target.files[0]; if(!f) return; if(!/\.(jpe?g|png)$/i.test(f.name)){ dbg('JPG/JPEG/PNG만 지원'); return; } var url=URL.createObjectURL(f); var img=new Image(); img.onload=function(){ uploadedR={url:url,width:img.naturalWidth,height:img.naturalHeight,name:f.name}; $('uploadedR').textContent=f.name; if($('source').value==='image_pair') buildFusionFromImagePair(); }; img.onerror=function(){ dbg('오른쪽 이미지 로드 실패'); URL.revokeObjectURL(url); }; img.src=url; });
-
-  $('source').addEventListener('change', function(){ if($('source').value==='primitive') buildFusionFromPrimitive($('primitive').value, +$('primSize').value); else buildFusionFromImagePair(); });
-  $('primitive').addEventListener('change', function(){ if($('source').value==='primitive') buildFusionFromPrimitive($('primitive').value, +$('primSize').value); });
-  $('primSize').addEventListener('input', function(){ if($('source').value==='primitive') buildFusionFromPrimitive($('primitive').value, +$('primSize').value); else buildFusionFromImagePair(); });
-
-  function setPrimitiveTexture(eye, file){ if(!file) return; var reader=new FileReader(); reader.onload=function(){ var url=reader.result; texLoader.load(url, function(tex){ tex.encoding=THREE.sRGBEncoding; tex.wrapS=tex.wrapT=THREE.ClampToEdgeWrapping; tex.minFilter=THREE.LinearMipMapLinearFilter; tex.magFilter=THREE.LinearFilter; tex.generateMipmaps=true; tex.needsUpdate=true; var target = (eye==='L')? meshL : meshR; if(!target){ dbg('대상 메쉬 없음'); return; } if(target.material && target.material.uniforms){ target.material.uniforms.uMap.value=tex; target.material.uniforms.uHasMap.value=1; target.material.needsUpdate=true; } else if(target.material){ target.material.map=tex; target.material.needsUpdate=true; } }, undefined, function(){ dbg('텍스쳐 로드 실패'); }); }; reader.readAsDataURL(file); }
-  $('texL').addEventListener('change', function(e){ var f=e.target.files&&e.target.files[0]; if(f) setPrimitiveTexture('L', f); });
-  $('texR').addEventListener('change', function(e){ var f=e.target.files&&e.target.files[0]; if(f) setPrimitiveTexture('R', f); });
-
-  // distance
-  function applyDistance(m){ var d=Math.min(10, Math.max(0.5, m||4)); $('hud').textContent='distance: '+d.toFixed(2)+'m'; stage.position.z = -d; }
-  $('distanceMeters').addEventListener('input', function(e){ applyDistance(parseFloat(e.target.value)); });
-
-  // pop loop
-  var running=false, lastT=performance.now(), popClock=0; var popState='idle', prevPopState='idle';
-  function updatePop(dt){
-    var popTime=Math.max(0.0001, +$('popTime').value);
-    var holdTime=Math.max(0, +$('holdTime').value);
-    var cycle=popTime+holdTime+popTime; if(cycle<=0.0001 || (!meshL && !meshR)){ $('popStatus').textContent='idle'; return; }
-    popClock+=dt; var t=popClock%cycle; var state='idle', curAmount=0; prevPopState=popState;
-    if(t<popTime){ state='up'; var p=t/popTime; var ease=(1 - Math.cos(Math.PI * p))/2; curAmount=ease * +$('popAmount').value; }
-    else if(t<popTime+holdTime){ state='hold'; curAmount= +$('popAmount').value; }
-    else { state='down'; var q=(t - popTime - holdTime)/popTime; curAmount=(1 - q) * +$('popAmount').value; }
-    $('popStatus').textContent=state; popState=state; if(popState!==prevPopState){ onPopStateChange(popState); }
-
-    var stageWorld=stage.getWorldPosition(new THREE.Vector3());
-    var camWorldPos=camera.getWorldPosition(new THREE.Vector3());
-    var dir=camWorldPos.sub(stageWorld).normalize();
-    var worldTarget=stageWorld.clone().add(dir.multiplyScalar(curAmount));
-    var localTarget=stage.worldToLocal(worldTarget.clone());
-
-    var popEye=$('popEye').value;
-    if(meshL){ var baseL=meshL.userData.basePos||new THREE.Vector3(); if(popEye==='L') meshL.position.copy(baseL).add(localTarget); else meshL.position.copy(baseL); }
-    if(meshR){ var baseR=meshR.userData.basePos||new THREE.Vector3(); if(popEye==='R') meshR.position.copy(baseR).add(localTarget); else meshR.position.copy(baseR); }
-  }
-
-  // therapy
-  var therapyClock=0;
-  function restoreNormalLayers(){ if(meshL) meshL.layers.set(1); if(meshR) meshR.layers.set(2); }
-  function applyTherapy(dt){
-    var mode=$('therapyMode').value; var ambEye=$('ambEye').value; therapyClock+=dt;
-    if(mode==='swap'){
-      var period=Math.max(0.2, +$('thermPeriod').value||2.0);
-      var duty=Math.min(0.95, Math.max(0.05, +$('thermDuty').value||0.3));
-      var on=(therapyClock%period) < (period*duty);
-      var amb=(ambEye==='L')?meshL:meshR; var dom=(ambEye==='L')?meshR:meshL;
-      if(amb && dom){ if(on){ amb.layers.enable(1); amb.layers.enable(2); dom.layers.disable(1); dom.layers.disable(2); } else { restoreNormalLayers(); } }
-    } else if(mode==='disparity'){
-      $('popEye').value = (ambEye==='L') ? 'L' : 'R';
-      var dispHold=Math.max(0, +$('disparityHold').value || +$('holdTime').value);
-      if(+$('holdTime').value!==dispHold) $('holdTime').value=String(dispHold);
-    } else { restoreNormalLayers(); }
-  }
-
-  // audio cue (Up 시작 시) — styles + master volume
-  var audioCtx=null, audioOn=false, masterGain=null;
-  function ensureAudio(){
-    if(!audioCtx){ var AC=window.AudioContext||window.webkitAudioContext; if(AC) audioCtx=new AC(); }
-    if(audioCtx && !masterGain){ masterGain = audioCtx.createGain(); masterGain.gain.value = +($('audioVol') && $('audioVol').value || 0.30); masterGain.connect(audioCtx.destination); }
-  }
-  function setMasterVolume(v){ try{ ensureAudio(); if(masterGain){ masterGain.gain.value = Math.max(0, Math.min(1, +v||0)); } }catch(e){} }
-  function scheduleBeep(t0, ms, freq, type){ var osc=audioCtx.createOscillator(); var g=audioCtx.createGain(); osc.type=type||'sine'; osc.frequency.setValueAtTime(freq||1000, t0); g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.3, t0+0.01); g.gain.exponentialRampToValueAtTime(0.0001, t0 + (ms||120)/1000); osc.connect(g).connect(masterGain); osc.start(t0); osc.stop(t0 + (ms||120)/1000 + 0.05); }
-  function playCue(style){ if(!audioOn) return; ensureAudio(); if(!audioCtx||!masterGain) return; var now=audioCtx.currentTime; style = style || ($('audioStyle') && $('audioStyle').value) || 'beep-high';
-    if(style==='beep-high'){ scheduleBeep(now,120,1000,'sine'); }
-    else if(style==='beep-low'){ scheduleBeep(now,140,600,'sine'); }
-    else if(style==='double'){ scheduleBeep(now,100,900,'triangle'); scheduleBeep(now+0.18,100,1100,'triangle'); }
-    else if(style==='chirp'){ var osc=audioCtx.createOscillator(); var g=audioCtx.createGain(); osc.type='sawtooth'; osc.frequency.setValueAtTime(600, now); osc.frequency.linearRampToValueAtTime(1200, now+0.18); g.gain.setValueAtTime(0.0001, now); g.gain.exponentialRampToValueAtTime(0.28, now+0.01); g.gain.exponentialRampToValueAtTime(0.0001, now+0.20); osc.connect(g).connect(masterGain); osc.start(now); osc.stop(now+0.25); }
-    else { scheduleBeep(now,120,1000,'sine'); }
-  }
-  function onPopStateChange(newState){ if($('therapyMode').value==='disparity' && newState==='up') playCue(); }
-  $('audioToggle').addEventListener('click', function(){ audioOn=!audioOn; $('audioToggle').textContent = (audioOn?'🔔 Audio Cue: On':'🔔 Audio Cue: Off'); if(audioOn){ ensureAudio(); playCue('beep-high'); } });
-  $('audioTest').addEventListener('click', function(){ ensureAudio(); audioOn=true; $('audioToggle').textContent='🔔 Audio Cue: On'; playCue(($('audioStyle') && $('audioStyle').value) || 'beep-high'); });
-  $('audioVol').addEventListener('input', function(e){ setMasterVolume(e.target.value); }); audioOn=true; $('audioToggle').textContent='🔔 Audio Cue: On'; beep(120,1000); });
-
-  // render loops
-  function renderLoop(t){ if(!running) return; var dt=(t-lastT)/1000; lastT=t;
-    if($('source').value==='image_pair'){ if(meshL&&meshL.userData.isImagePlane) meshL.quaternion.copy(camera.quaternion); if(meshR&&meshR.userData.isImagePlane) meshR.quaternion.copy(camera.quaternion); }
-    else { if($('autoRotate').checked) fusionGroup.rotation.y += dt * (+$('primSize').value || 0.4); }
-    updatePop(dt); applyTherapy(dt);
-    var w=renderer.domElement.width, h=renderer.domElement.height; renderer.setScissorTest(false); renderer.clear();
-    if($('previewMode').value==='sbs'){
-      var half=Math.max(1, w>>1);
-      camera.aspect=half/h; camera.updateProjectionMatrix();
-      renderer.setScissorTest(true);
-      // 왼쪽 뷰포트
-      renderer.setViewport(0,0,half,h); renderer.setScissor(0,0,half,h);
-      if(!swapLR){ camera.layers.set(LAYER_L); } else { camera.layers.set(LAYER_R); }
-      renderer.render(scene,camera);
-      // 오른쪽 뷰포트
-      renderer.setViewport(half,0,half,h); renderer.setScissor(half,0,half,h);
-      if(!swapLR){ camera.layers.set(LAYER_R); } else { camera.layers.set(LAYER_L); }
-      renderer.render(scene,camera);
-      camera.layers.set(0);
-      renderer.setScissorTest(false);
-    } else {
-    } else { camera.aspect=w/h; camera.updateProjectionMatrix(); renderer.setViewport(0,0,w,h); camera.layers.enable(LAYER_L); camera.layers.enable(LAYER_R); renderer.render(scene,camera); camera.layers.set(0); }
-    requestAnimationFrame(renderLoop);
-  }
-
-  $('btnStart').addEventListener('click', function(){ if(!running){ running=true; lastT=performance.now(); requestAnimationFrame(renderLoop); dbg('Preview started'); }});
-  $('btnStop').addEventListener('click', function(){ running=false; dbg('Preview paused'); });
-
-  // XR strict (VR only)
-  var xrSession=null; var swapLR=false;
-  $('toggleSwapLR').addEventListener('click', function(){ swapLR=!swapLR; dbg('Swap L/R: '+(swapLR?'ON':'OFF')); });
-
-  $('enterVR').addEventListener('click', function(){ (async function(){
+  async function boot(){
     try{
-      if(!navigator.xr){ dbg('WebXR 미지원: HTTPS + 최신 브라우저 필요'); return; }
-      var supportsVR = await navigator.xr.isSessionSupported('immersive-vr').catch(function(){ return false; });
-      if(!supportsVR){ dbg('immersive-vr 미지원 기기입니다. VR 전용 기능이므로 PC 미리보기(SxS)만 가능합니다.'); return; }
-      var sessionInit = { optionalFeatures: ['local-floor','bounded-floor','layers','hand-tracking','viewer'] };
-      xrSession = await navigator.xr.requestSession('immersive-vr', sessionInit);
-      await renderer.xr.setSession(xrSession);
-      lastT=performance.now();
-      renderer.setAnimationLoop(function(now){ var dt=(now-lastT)/1000; lastT=now;
-        // stick distance
-        try{ xrSession.inputSources.forEach(function(src){ if(!src.gamepad) return; var g=src.gamepad; var axesY=(g.axes && g.axes.length>=2)? g.axes[g.axes.length-1] : 0; var dead=0.18; var y=Math.abs(axesY)>dead? axesY:0; if(y){ var cur=parseFloat($('distanceMeters').value); var speed=2.2; var next=Math.min(10, Math.max(1, cur + (-y)*speed*dt)); if(Math.abs(next-cur)>1e-3){ $('distanceMeters').value=next.toFixed(2); applyDistance(next); } } }); }catch(e){}
-        if(running) updatePop(dt);
-        if($('source').value==='image_pair'){ var xrCamNow=renderer.xr.getCamera? renderer.xr.getCamera(camera):camera; var quat=(xrCamNow && xrCamNow.quaternion)? xrCamNow.quaternion:camera.quaternion; if(meshL&&meshL.userData.isImagePlane) meshL.quaternion.copy(quat); if(meshR&&meshR.userData.isImagePlane) meshR.quaternion.copy(quat); } else { if($('autoRotate').checked) fusionGroup.rotation.y += dt * (+$('primSize').value || 0.4); }
-        var xrCam=renderer.xr.getCamera? renderer.xr.getCamera(camera):null; if(xrCam && xrCam.isArrayCamera && xrCam.cameras && xrCam.cameras.length>=2){ var leftCam=xrCam.cameras[0], rightCam=xrCam.cameras[1];
-          if(!swapLR){ leftCam.layers.enable(1); leftCam.layers.disable(2); rightCam.layers.enable(2); rightCam.layers.disable(1); }
-          else       { leftCam.layers.enable(2); leftCam.layers.disable(1); rightCam.layers.enable(1); rightCam.layers.disable(2); }
-        }
-        applyTherapy(dt);
-        renderer.render(scene, camera);
-      });
-      xrSession.addEventListener('end', function(){ renderer.setAnimationLoop(null); xrSession=null; lastT=performance.now(); dbg('XR session ended'); }); dbg('XR session started: OK');
-    }catch(e){ console.error(e); dbg('VR 진입 오류: '+(e && e.message? e.message : e)); }
-  })(); });
-
-  $('exitVR').addEventListener('click', function(){ (async function(){ try{ if(xrSession) await xrSession.end(); }catch(e){ dbg('XR end error: '+e); } })(); });
-
-  // force L-only test button (helps confirm L-eye isolation)
-  $('forceLeft').addEventListener('click', function(){ if(meshL&&meshR){ meshL.layers.set(1); meshR.layers.set(0); dbg('Force L-only: meshR hidden'); }});
-
-  // defaults
-  camera.layers.enable(LAYER_L); camera.layers.enable(LAYER_R);
-  var fallbackGeo = new THREE.SphereGeometry(0.12, 32, 20);
-  var fallbackMat = new THREE.MeshStandardMaterial({color:0x8888ff, metalness:0.1, roughness:0.7});
-  var fallback = new THREE.Mesh(fallbackGeo, fallbackMat); fallback.position.set(0,-0.15,-0.9); fallback.userData._isFallback=true; stage.add(fallback);
-  buildFusionFromPrimitive('sphere', +$('primSize').value); applyDistance(parseFloat($('distanceMeters').value));
-  try{ renderer.render(scene, camera); dbg('Initial frame rendered.'); }catch(e){ dbg('Initial render failed: '+(e&&e.message)); }
-  running=true; lastT=performance.now(); requestAnimationFrame(renderLoop);
-
-  // diagnostics
-  function runRawGLTest(){ var diag=$('diagCanvas'); diag.style.display='block'; var gl=diag.getContext('webgl2')||diag.getContext('webgl')||diag.getContext('experimental-webgl'); if(!gl) return {ok:false,msg:'WebGL context not available'}; gl.clearColor(0.1,0.2,0.6,1.0); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT); return {ok:true, glVersion:gl.getParameter(gl.VERSION), shadingLang:gl.getParameter(gl.SHADING_LANGUAGE_VERSION), vendor:gl.getParameter(gl.VENDOR), renderer:gl.getParameter(gl.RENDERER), maxTexSize:gl.getParameter(gl.MAX_TEXTURE_SIZE)}; }
-  function dumpDiagnostics(){ try{ var out=[]; out.push('--- Diagnostics snapshot ---'); out.push('canvas physical: '+canvas.width+'x'+canvas.height); var glInfo={}; try{ var gl=renderer.getContext(); glInfo={version:gl.getParameter(gl.VERSION), sl:gl.getParameter(gl.SHADING_LANGUAGE_VERSION), vendor:gl.getParameter(gl.VENDOR), renderer:gl.getParameter(gl.RENDERER), maxTexSize:gl.getParameter(gl.MAX_TEXTURE_SIZE)}; }catch(e){ out.push('getContext failed: '+e.message); } out.push('GL: '+JSON.stringify(glInfo)); out.push('renderer.info: '+JSON.stringify(renderer.info)); out.push('camera pos: '+camera.position.toArray().map(function(n){return n.toFixed(3);}).join(', ')+' layersMask:'+camera.layers.mask); function meshInfo(m,name){ if(!m) return name+': (null)'; var matType=m.material? (m.material.type|| (m.material.constructor && m.material.constructor.name)):'no-material'; var map=(m.material && m.material.map)?'hasMap':'noMap'; return name+': pos='+m.position.toArray().map(function(n){return n.toFixed(3);}).join(',')+' visible='+m.visible+' layers='+m.layers.mask+' type='+matType+' '+map; } out.push(meshInfo(meshL,'meshL')); out.push(meshInfo(meshR,'meshR')); var raw=runRawGLTest(); out.push('rawGL test: '+JSON.stringify(raw)); var txt=out.join('\n'); dbg(txt); return txt; }catch(e){ dbg('Diagnostics failed: '+(e&&e.message)); return 'Diagnostics exception: '+(e&&e.message); } }
-  window.appDiagnostics={ dump:dumpDiagnostics, runRawGLTest:runRawGLTest };
-  $('runDiag').addEventListener('click', function(){ dumpDiagnostics(); dbg('Diagnostics printed'); });
-
-  // self-tests
-  function assert(cond,msg){ return (cond? '✅ PASS: ':'❌ FAIL: ')+msg; }
-  function runSelfTests(){ var logs=[]; logs.push('--- Self‑Tests ---'); logs.push(assert(!!window.THREE,'THREE loaded')); logs.push(assert(typeof THREE.WebGLRenderer==='function','THREE.WebGLRenderer available'));
-    buildFusionFromPrimitive('sphere',0.6); var lmask=meshL&&meshL.layers?meshL.layers.mask:0; var rmask=meshR&&meshR.layers?meshR.layers.mask:0; logs.push(assert(lmask===(1<<1),'meshL on layer 1 (L)')); logs.push(assert(rmask===(1<<2),'meshR on layer 2 (R)'));
-    var before=+$('holdTime').value; $('therapyMode').value='disparity'; $('ambEye').value='L'; $('disparityHold').value=0.5; applyTherapy(0.016); var after=+$('holdTime').value; logs.push(assert(Math.abs(after-0.5)<1e-6,'disparityHold overrides holdTime (0.5s)')); $('disparityHold').value=0.25; applyTherapy(0.016); var after2=+$('holdTime').value; logs.push(assert(Math.abs(after2-0.25)<1e-6,'disparityHold overrides holdTime (0.25s)'));
-    dbg(logs.join('\n')); }
-  $('runTests').addEventListener('click', runSelfTests);
+      var source = await ensureThree();
+      dbg('[three] loaded from '+source);
+      if(window.startApp) startApp();
+    }catch(e){
+      dbg('Bootstrap error: '+(e && e.message ? e.message : e)+'\\n' +
+          '옵션: ① 네트워크/방화벽 확인 ② HTTPS로 직접 열기 ③ 같은 폴더에 three.min.js 두기 ④ Retry 버튼으로 재시도');
+      var btn = document.getElementById('retryThree'); if(btn) btn.style.display='inline-block';
+    }
+  }
+  window.retryThreeLoad = boot; // 재시도 버튼에서 호출
+  boot();
 })();
-}
 </script>
-</body>
-</html>
